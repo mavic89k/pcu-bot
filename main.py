@@ -17,6 +17,7 @@ from bot_notice import fetch_notices, job_check_new_notices, search_notices
 from monitoring import router as monitoring_router, generate_debug_report
 from web import router as web_router
 
+
 # =============================================================================
 # --- 백그라운드 스케줄러 세팅 ---
 # =============================================================================
@@ -108,6 +109,7 @@ async def build_notice_search_response(keyword: str) -> dict:
 
 async def handle_search_request(payload: dict, utterance: str) -> dict | None:
     params = (payload.get("action") or {}).get("params") or {}
+    # 검색 시나리오가 전달한 파라미터를 우선 사용하고, 없으면 콜론 명령이 포함된 원래 발화를 봅니다.
     query = params.get("search_query")
     has_query = isinstance(query, str) and bool(query.strip())
     text = query if has_query else utterance
@@ -127,6 +129,7 @@ async def chatbot_search(payload: dict):
     result = await handle_search_request(payload, utterance)
     if result is not None:
         return result
+    # 전용 검색 스킬에서는 콜론이 없는 발화도 검색어로 쓸 수 있습니다.
     if utterance and utterance != "검색":
         return await notice_search_response(utterance)
     return skill_text("검색할 공지 키워드를 입력해 주세요. 예: 장학금")
@@ -148,8 +151,10 @@ async def chatbot_meal(request: Request):
     
     params = req.get('action', {}).get('params', {})
     detail_params = req.get('action', {}).get('detailParams', {})
+    # 카카오가 sys.date라는 엔티티 이름만 넘기는 경우 상세 파라미터에서 실제 값을 읽습니다.
     sys_date_str = detail_params.get('sys_date', {}).get('value', '') if params.get('sys_date') == "sys.date" else str(params.get('sys_date', ''))
     
+    # 커스텀 식단 날짜, 숫자가 들어 있는 시스템 날짜, 원래 발화 순으로 날짜 입력을 선택합니다.
     target_input = str(params.get('meal_date')).strip() if params.get('meal_date') else (sys_date_str if sys_date_str and any(c.isdigit() for c in sys_date_str) else user_utterance)
     
     result_txt = await get_pcu_diet(user_utterance, target_input)
@@ -169,6 +174,7 @@ async def chatbot_notice(payload: dict):
         return {"version": "2.0", "template": {"outputs": [{"simpleText": {"text": debug_txt}}]}}
     
     board_name = normalize_search_text(user_msg)
+    # 채널 메뉴의 기존 생활관공지 버튼은 생활관 일반공지로 연결합니다.
     if board_name == "생활관공지":
         board_name = "생활관일반공지"
     target_site = next(
@@ -183,8 +189,6 @@ async def chatbot_notice(payload: dict):
     items = [{"title": f"[고정공지] {i['title']}" if i["is_fixed"] else i["title"], "link": {"web": i["link"]}} for i in notices]
     
     return {"version": "2.0", "template": {"outputs": [{"listCard": {"header": {"title": f"{target_site['name']} 최신글"}, "items": items}}]}}
-
-# (참고) 입금 확인 기능(/webhook/sms, /deposit)도 완전히 필요 없으시다면 삭제하셔도 무방합니다.
 
 if __name__ == "__main__":
     log_config = deepcopy(LOGGING_CONFIG)

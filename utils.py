@@ -39,6 +39,7 @@ def parse_date_from_kakao_entity(utterance: str) -> Tuple[Optional[datetime.date
     if "모레" in text: 
         return today + datetime.timedelta(days=2), "모레"
 
+    # 연도가 없는 절대 날짜는 한국 시간 기준 올해의 날짜로 해석합니다.
     # 2. "O월O일" 형태 매칭 (예: 7월18일)
     match_korean = re.search(r'(\d{1,2})월(\d{1,2})일', text)
     if match_korean: 
@@ -60,15 +61,18 @@ def parse_date_from_kakao_entity(utterance: str) -> Tuple[Optional[datetime.date
     # 매칭되는 날짜가 없으면 None 반환
     return None, None
 
+# 전각 문자를 정규화하고 대소문자와 공백 차이를 줄여 공지 제목과 검색어를 비교합니다.
 def normalize_search_text(text: str) -> str:
     return "".join(unicodedata.normalize("NFKC", text).casefold().split())
 
 
 async def fetch_school_page(
     url: str | httpx.URL, *, operation: str, timeout: float, follow_redirects: bool = False,
+    notice_timings: list[tuple[int, float]] | None = None,
 ) -> httpx.Response:
     url = httpx.URL(url)
     logger = logging.getLogger("uvicorn.error")
+    # 학교 요청 로그에는 경로와 응답 상태만 남겨 쿼리 문자열의 검색어가 노출되지 않게 합니다.
     started = perf_counter()
     try:
         async with httpx.AsyncClient(timeout=timeout) as client:
@@ -79,17 +83,33 @@ async def fetch_school_page(
     except (httpx.HTTPError, asyncio.CancelledError) as exc:
         status = exc.response.status_code if isinstance(exc, httpx.HTTPStatusError) else "-"
         error = "응답 시간 초과" if isinstance(exc, httpx.TimeoutException) else type(exc).__name__
-        logger.warning(
-            "%s 실패 | 경로 %s | 응답 %s | 소요 %.0fms | 오류 %s",
-            operation, url.path, status, (perf_counter() - started) * 1000, error,
-        )
+        if notice_timings is not None:
+            logger.warning("공지 조회 실패 | 응답 %s | %s", error if status == "-" else status, url.path)
+        else:
+            logger.warning(
+                "%s 실패 | 경로 %s | 응답 %s | 소요 %.0fms | 오류 %s",
+                operation, url.path, status, (perf_counter() - started) * 1000, error,
+            )
         raise
 
-    logger.info(
-        "%s 완료 | 경로 %s | 응답 %d | 소요 %.0fms",
-        operation, url.path, response.status_code, (perf_counter() - started) * 1000,
-    )
+    elapsed_ms = (perf_counter() - started) * 1000
+    if notice_timings is not None:
+        notice_timings.append((response.status_code, elapsed_ms))
+    else:
+        logger.info(
+            "%s 완료 | 경로 %s | 응답 %d | 소요 %.0fms",
+            operation, url.path, response.status_code, elapsed_ms,
+        )
     return response
+
+
+def log_notice_lookups(timings: list[tuple[int, float]]) -> None:
+    if timings:
+        statuses, elapsed = zip(*timings)
+        responses = ", ".join(str(code) for code in sorted(set(statuses)))
+        logging.getLogger("uvicorn.error").info(
+            "공지 조회 완료 | 응답 %s | %.0fms~%.0fms", responses, min(elapsed), max(elapsed),
+        )
 
 
 async def send_telegram_msg(text: str) -> None:
@@ -98,5 +118,6 @@ async def send_telegram_msg(text: str) -> None:
     async with httpx.AsyncClient(timeout=10.0) as client:
         response = await client.post(url, json=payload)
         response.raise_for_status()
+        # HTTP 요청이 성공해도 Telegram 응답이 발송을 확인하지 않으면 실패로 처리합니다.
         if response.json().get("ok") is not True:
             raise RuntimeError("텔레그램이 알림 발송을 확인하지 않았습니다.")

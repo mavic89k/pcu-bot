@@ -12,6 +12,7 @@ from bot_meal import get_pcu_diet
 router = APIRouter(prefix="/monitoring", tags=["System Monitoring"])
 START_TIME = time.time()
 
+# 모니터링의 GET·HEAD 헬스체크는 애플리케이션 응답을 확인하며 외부 서비스에 연결하지 않습니다.
 @router.get("/health", status_code=status.HTTP_200_OK)
 @router.head("/health", status_code=status.HTTP_200_OK)
 async def health_check():
@@ -92,7 +93,7 @@ async def generate_debug_report(is_detailed: bool = False, bot_type: str = "all"
         except Exception as e: 
             report_lines.append(f"❌ 에러: {e}")
 
-    # 공지사항 봇 검사
+    # 기본 리포트는 등록된 게시판 수를 표시하고, 상세 요청에만 Firebase의 공지 상태를 요약합니다.
     if bot_type in ["notice", "all"]:
         report_lines.extend(["------------------------------", "⬇️ [공지사항 크롤러 테스트] ⬇️"])
         try:

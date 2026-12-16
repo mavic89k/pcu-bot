@@ -23,6 +23,7 @@ async def read_school_notices() -> dict:
     return notices
 
 
+# 진단 ID별로 별도 경로에 쓰고 다시 읽어 값이 같은지 검사합니다. 운영 /notices는 읽기 검사에만 사용합니다.
 async def verify_firebase_write(check_id: str, data: dict) -> bool:
     path = f"diagnostics/{check_id}"
     url = f"{config.FIREBASE_DB_URL.rstrip('/')}/{path}.json"
@@ -44,6 +45,7 @@ async def run_diagnostics(mode: str = "all") -> int:
     if mode == "db":
         return check_notice_db()
 
+    # 선택한 모드에 필요한 설정만 검사합니다. notices 모드는 학교 사이트 조회만 수행합니다.
     required = {
         "all": ("FIREBASE_DB_URL", "FIREBASE_SECRET", "NOTIFIER_TELEGRAM_TOKEN", "CHAT_ID"),
         "notices": (),
@@ -97,6 +99,7 @@ async def run_diagnostics(mode: str = "all") -> int:
 
 
 if __name__ == "__main__":
+    # 모드를 생략한 all은 Firebase에 테스트 기록을 남기고 Telegram 메시지도 실제로 보냅니다.
     parser = argparse.ArgumentParser(description="배재대 알리미 연동 진단")
     parser.add_argument(
         "mode", nargs="?", default="all",

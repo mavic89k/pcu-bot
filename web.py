@@ -14,11 +14,12 @@ from pydantic import BaseModel, Field
 from bot_meal import fetch_week_menus
 from bot_notice import fetch_notices, search_notices
 from config import APP_VERSION, TARGET_SITES
-from utils import get_kst_now
+from utils import get_kst_now, log_notice_lookups
 
 
 router = APIRouter(prefix="/web", include_in_schema=False)
 ASSETS = Path(__file__).resolve().with_name("web_assets")
+# 페이지를 준비할 때 버전과 파비콘을 HTML에 넣습니다. CSS와 JavaScript는 별도 경로로 제공합니다.
 FAVICON = b64encode((ASSETS / "favicon.png").read_bytes()).decode("ascii")
 PAGE_HTML = (
     (ASSETS / "index.html").read_text(encoding="utf-8")
@@ -32,6 +33,8 @@ BOARD_LABELS = {
     "dorm_entrance": "생활관 입퇴사",
 }
 CACHE_SECONDS = 180
+# 같은 요청이 동시에 들어와도 캐시를 한 번씩 갱신하도록 잠금을 사용합니다.
+# 이번 주와 다음 주 식단은 서로 독립적으로 갱신할 수 있습니다.
 notice_lock = asyncio.Lock()
 meal_locks = {0: asyncio.Lock(), 1: asyncio.Lock()}
 notice_cache = None
@@ -77,6 +80,7 @@ async def meals(week: Literal["current", "next"] = "current"):
     monday = today + timedelta(days=7 * offset - today.weekday())
     async with meal_locks[offset]:
         cached = meal_cache.get(offset)
+        # 주가 바뀌면 캐시 만료 전이라도 새 날짜로 다시 조회합니다.
         if cached and cached[0] == monday and cached[1] > monotonic():
             menus = cached[2]
         else:
@@ -98,10 +102,10 @@ async def meals(week: Literal["current", "next"] = "current"):
     }
 
 
-async def latest_board(site):
+async def latest_board(site, timings: list[tuple[int, float]]):
     try:
         async with asyncio.timeout(5.0):
-            entries = await fetch_notices(site["url"], limit=4)
+            entries = await fetch_notices(site["url"], limit=4, notice_timings=timings)
     except (httpx.HTTPError, TimeoutError):
         return None
     return [
@@ -121,7 +125,9 @@ async def notices():
         if notice_cache and notice_cache[0] > monotonic():
             return notice_cache[1]
 
-        results = await asyncio.gather(*(latest_board(site) for site in TARGET_SITES))
+        timings: list[tuple[int, float]] = []
+        results = await asyncio.gather(*(latest_board(site, timings) for site in TARGET_SITES))
+        log_notice_lookups(timings)
         if all(entries is None for entries in results):
             raise HTTPException(503, "학교 공지사항을 불러오지 못했습니다.")
         payload = {
@@ -135,6 +141,7 @@ async def notices():
                 for site, entries in zip(TARGET_SITES, results)
             ]
         }
+        # 일부 게시판이 실패한 응답은 짧게 캐시해 다음 조회에서 더 빨리 복구할 기회를 줍니다.
         ttl = 30 if any(entries is None for entries in results) else CACHE_SECONDS
         notice_cache = (monotonic() + ttl, payload)
         return payload
@@ -145,6 +152,7 @@ async def search(query: SearchQuery, response: Response):
     keyword = query.q.strip()
     if not keyword:
         raise HTTPException(422, "공지 제목에 들어갈 검색어를 입력해 주세요.")
+    # 동시 학교 사이트 검색을 세 건으로 제한하고, 초과 요청에는 재시도할 수 있도록 429를 반환합니다.
     if search_slots.locked():
         raise HTTPException(429, "검색 요청이 많습니다. 잠시 후 다시 시도해 주세요.")
 

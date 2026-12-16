@@ -9,7 +9,7 @@ from bs4 import BeautifulSoup
 import hashlib
 import config as config
 from database import load_notice_db, save_notice_db
-from utils import fetch_school_page, normalize_search_text, send_telegram_msg
+from utils import fetch_school_page, log_notice_lookups, normalize_search_text, send_telegram_msg
 
 logger = logging.getLogger("uvicorn.error")
 
@@ -19,9 +19,13 @@ def notice_link(site_url: str, article_id: int) -> str:
     return f"{board_url}/{article_id}"
 
 
-async def fetch_notices(site_url: str, limit: int = 10, *, keyword: str | None = None) -> list:
+async def fetch_notices(
+    site_url: str, limit: int = 10, *, keyword: str | None = None,
+    notice_timings: list[tuple[int, float]] | None = None,
+) -> list:
     """게시판의 최신 글 또는 학교 사이트가 제목으로 검색한 글을 읽습니다."""
     url = httpx.URL(site_url)
+    # 제목 검색은 학교 게시판의 쿼리 파라미터를 사용합니다. 공지 알림용 Firebase 상태와는 별개입니다.
     if keyword is not None:
         url = url.copy_merge_params({
             "pageIndex": 1,
@@ -30,7 +34,15 @@ async def fetch_notices(site_url: str, limit: int = 10, *, keyword: str | None =
         })
 
     operation = "학교 공지 검색" if keyword is not None else "학교 공지 조회"
-    response = await fetch_school_page(url, operation=operation, timeout=10.0, follow_redirects=True)
+    # 묶음 조회에서는 호출자가 목록을 공유하고, 단일 조회에서는 여기서 성공 로그를 남깁니다.
+    timings = notice_timings
+    if keyword is None and timings is None:
+        timings = []
+    response = await fetch_school_page(
+        url, operation=operation, timeout=10.0, follow_redirects=True, notice_timings=timings,
+    )
+    if notice_timings is None and timings is not None:
+        log_notice_lookups(timings)
     response.encoding = 'utf-8'
     soup = BeautifulSoup(response.text, "html.parser")
 
@@ -61,8 +73,7 @@ async def fetch_notices(site_url: str, limit: int = 10, *, keyword: str | None =
 
             link = notice_link(site_url, article_id)
 
-            # 💡 조회수 변동으로 인한 오작동을 막기 위해, '제목(title)'만 해시로 만듭니다!
-            # (만약 내용 수정 시 제목에 [수정]을 달지 않는다면, 추후에 작성일자(date) 크롤링 코드를 추가해 합치는 것이 좋습니다)
+            # 조회수 변화에 영향받지 않도록 제목만 해시합니다. 제목 그대로인 본문 수정은 이 값으로 감지할 수 없습니다.
             row_hash = hashlib.sha256(title.encode('utf-8')).hexdigest()
 
             notices.append({
@@ -87,6 +98,7 @@ async def search_notices(keyword: str) -> tuple[list[dict], bool, bool]:
         return entries
 
     sites = config.TARGET_SITES
+    # 게시판마다 시간 제한을 적용하므로 한 곳이 실패해도 나머지 결과를 보여줄 수 있습니다.
     results = await asyncio.gather(*(search_board(site) for site in sites), return_exceptions=True)
     key = normalize_search_text(keyword)
     found = {}
@@ -99,6 +111,7 @@ async def search_notices(keyword: str) -> tuple[list[dict], bool, bool]:
             # 학교 게시판은 검색어와 무관한 상단 고정글도 함께 반환합니다.
             if entry["is_fixed"] and key not in normalize_search_text(entry["title"]):
                 continue
+            # 게시판과 게시글 번호를 함께 비교해 같은 게시판의 중복 결과만 덮어씁니다.
             found[site["id"], entry["id"]] = {
                 "title": entry["title"],
                 "link": entry["link"],
@@ -115,10 +128,15 @@ async def job_check_new_notices():
     if db is None:
         return
     db_updated = False
+    timings: list[tuple[int, float]] = []
     
     for site in config.TARGET_SITES:
         try:
-            notices = await fetch_notices(site["url"], limit=15)
+            try:
+                notices = await fetch_notices(site["url"], limit=15, notice_timings=timings)
+            except httpx.HTTPError:
+                # HTTP 실패 경로와 응답은 공통 요청 함수에서 기록합니다.
+                continue
             if not notices: 
                 continue
             
@@ -130,6 +148,8 @@ async def job_check_new_notices():
             site_state.setdefault("fixed_ids", [])
             site_state.setdefault("saved_notices", {})
 
+            # 일반 글은 마지막 번호, 고정 글은 고유 번호 목록으로 새 글을 판별합니다.
+            # 첫 조회에 저장된 기준값이 비어 있으면 기존 게시물을 기준값으로 채웁니다.
             current_fixed_ids = []
             new_regular_notices = []
             new_fixed_notices = []
@@ -148,10 +168,9 @@ async def job_check_new_notices():
                     if site_state["latest_regular_id"] != 0 and notice["id"] > site_state["latest_regular_id"]:
                         new_regular_notices.append(notice)
                 
-                # 💡 [핵심] 해시(Hash) 비교를 통한 완벽한 수정 감지
+                # 동일한 게시글의 제목 해시를 비교해 제목이 바뀐 글을 찾습니다.
                 old_data = site_state["saved_notices"].get(notice_id_str)
                 if old_data:
-                    # 저장된 과거 해시값과 새로 생성한 해시값이 다르다면 내용/제목/날짜 중 무언가 수정된 것!
                     if old_data.get("hash") != notice["hash"]:
                         modified_notices.append({
                             "old_title": old_data["title"],
@@ -175,7 +194,7 @@ async def job_check_new_notices():
             # 💡 [추가] 해시값 변경으로 감지된 수정 알림 발송
             for mod in reversed(modified_notices):
                 msg = f"✏️공지 업데이트됨! [{site['name']}]\n"
-                # 만약 제목 자체가 수정되었다면 전후 비교를 보여주고, 내용/날짜만 수정되었다면 제목만 보여줍니다.
+                # 제목이 다르면 전후 값을 표시하고, 제목이 같은 경우에는 기존 안내 문구를 사용합니다.
                 if mod['old_title'] != mod['new_title']:
                     msg += f"\n❌ 이전: {mod['old_title']}\n⭕ 현재: {mod['new_title']}"
                 else:
@@ -199,5 +218,6 @@ async def job_check_new_notices():
         except Exception:
             print(f"[{site['name']}] 공지 처리에 실패했습니다.")
             
+    log_notice_lookups(timings)
     if db_updated: 
         save_notice_db(db)

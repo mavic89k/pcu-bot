@@ -58,7 +58,7 @@ Invoke-RestMethod http://localhost:5000/
 [배포 워크플로](.github/workflows/deploy.yml)가 `main`에 푸시될 때 Cloudtype 배포를 요청합니다. 워크플로의 `project`에는 배포할 **스페이스/프로젝트**가 설정되어 있으며, 서비스는 `main` 배포환경의 `pcu-chatbot`입니다.
 
 1. Cloudtype의 **배포환경 → 설정 → 시크릿 관리**에서 위 표의 필수 환경변수 네 개를 **동일한 이름으로** 등록합니다.
-2. GitHub 저장소의 **Settings → Secrets and variables → Actions**에 `CLOUDTYPE_TOKEN`(Cloudtype API 키)과 `GHP_TOKEN`(GitHub 배포용 토큰)을 등록합니다.
+2. GitHub 저장소의 **Settings → Secrets and variables → Actions**에 `CLOUDTYPE_TOKEN`(Cloudtype API 키)을 등록합니다.
 3. GitHub Actions 배포 결과와 Cloudtype 실행 로그를 확인하고, 서비스 주소의 `GET /`에 응답하는지 확인합니다. [Cloudtype 환경변수](https://docs.cloudtype.dev/ko/developers/env) · [Cloudtype GitHub Actions](https://docs.cloudtype.dev/ko/developers/githubactions)
 
 Telegram 개인 알림을 받으려면 사용할 봇과의 채팅에서 **시작**을 누르거나 `/start`를 보냅니다. `NOTIFIER_TELEGRAM_TOKEN`에는 그 봇의 토큰을, `CHAT_ID`에는 알림을 받을 본인의 사용자 ID를 지정합니다.
@@ -76,6 +76,10 @@ Telegram 개인 알림을 받으려면 사용할 봇과의 채팅에서 **시작
 **공지 검색** 블록의 사용자 발화에 `검색`을 추가합니다. 필수 파라미터 이름은 `search_query`, 엔티티는 `@sys.text`, 값은 `$search_query`를 사용합니다. 되묻기 질문을 설정하고 **봇 테스트**에서 `검색`과 `장학금`을 차례로 보낸 뒤 블록과 스킬을 배포합니다. [카카오 파라미터 설정](https://kakaobusiness.gitbook.io/main/tool/chatbot/main_notions/setting_parameter)
 
 운영 상태는 `GET /monitoring/health`에서 서버 시각과 함께, `GET /monitoring/status`에서 앱 버전과 가동 시간과 함께 확인할 수 있습니다.
+
+## 휴대폰 알림
+
+휴대폰 알림 수신과 Gmail 전달은 [Phone Alerts for Dot](https://github.com/mavic89k/phone-alerts-for-dot)에서 운영합니다. MacroDroid에서는 그 서비스의 HTTPS 주소를 사용하세요.
 
 ## 운영 진단
 

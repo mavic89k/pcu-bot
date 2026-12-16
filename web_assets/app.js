@@ -50,6 +50,7 @@ function setSelected(buttons, active) {
   for (const control of buttons) control.setAttribute("aria-pressed", String(control === active));
 }
 
+// 날짜 문자열을 UTC 자정으로 고정하고 위의 한국 시간 포매터로 표시합니다.
 function asDate(value) {
   return new Date(value + "T00:00:00Z");
 }
@@ -82,6 +83,7 @@ function renderDay(day, today) {
 }
 
 async function loadMeals(week) {
+  // 주차를 연달아 눌러도 먼저 요청한 응답이 늦게 도착해 현재 화면을 덮어쓰지 않게 합니다.
   const generation = ++mealRequest;
   mealTitle.textContent = week === "current" ? "오늘의 학식" : "학식";
   setSelected(weekButtons, weekButtons.find((control) => control.dataset.week === week));
@@ -114,6 +116,7 @@ async function loadMeals(week) {
 
 function noticeList(items) {
   const list = node("ul", null, "notice-list");
+  // 검색과 최신 공지는 동일한 렌더러를 사용하며, 링크는 HTTPS 학교 도메인으로 제한합니다.
   for (const item of items) {
     const url = new URL(item.link, location.origin);
     if (url.protocol !== "https:" || url.hostname !== "www.pcu.ac.kr") continue;
@@ -134,6 +137,7 @@ function noticeList(items) {
 
 function showBoard(id) {
   searchActive = false;
+  // 게시판 탭으로 돌아오면 아직 도착하지 않은 검색 응답을 무효화합니다.
   boardRequest++;
   selectedBoard = id;
   const controls = Array.from(boardTabs.querySelectorAll("button"));
@@ -168,6 +172,7 @@ async function loadBoards() {
     boardError = true;
   } finally {
     boardPending = false;
+    // 게시판 목록을 갱신하는 동안 검색이 시작됐으면 검색 결과 영역은 건드리지 않습니다.
     if (!searchActive) showBoard(selectedBoard);
   }
 }

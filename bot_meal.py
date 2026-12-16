@@ -79,6 +79,7 @@ MEAL_CORNERS = (
 WEEKDAY_LABELS = "월화수목금"
 
 
+# 학교 식단 페이지의 food 값은 이번 주 월요일을 기준으로 한 상대 주차입니다.
 def meal_week_url(offset: int) -> str:
     return f"https://www.pcu.ac.kr/kor/29/diet/?food={offset}"
 
@@ -88,6 +89,7 @@ async def fetch_meal_tables(url: str):
     return BeautifulSoup(response.text, "html.parser").find_all("table")
 
 
+# 칼로리와 괄호 주석을 정리합니다. 신라면 행의 한글 괄호는 토핑 표기일 수 있어 남깁니다.
 def clean_meal_cell(raw_menu: str) -> str:
     def strip_annotations(line: str) -> str:
         is_ramen = "신라면" in line
@@ -118,6 +120,7 @@ async def fetch_week_menus(monday: datetime.date, offset: int, *, timeout: float
             continue
         headers = rows[0].find_all(["th", "td"])
         cells = rows[2].find_all(["th", "td"])
+        # 학교가 다른 주의 표를 돌려줄 수 있으므로 메뉴를 붙이기 전에 날짜 헤더를 확인합니다.
         for day, header, cell in zip(days, headers, cells):
             match = re.search(r"(\d{1,2})\s*월\s*(\d{1,2})\s*일", header.get_text(" ", strip=True))
             if match is None or tuple(map(int, match.groups())) != (day.month, day.day):
@@ -133,6 +136,7 @@ async def job_check_next_week_meal() -> None:
     today = get_kst_now().date()
     monday = today + datetime.timedelta(days=7 - today.weekday())
     week = monday.isoformat()
+    # Firebase에는 발송한 주의 월요일을 저장합니다. 조회 실패 시 중복 발송을 피하기 위해 건너뜁니다.
     loaded, last_alert = await asyncio.to_thread(load_next_meal_alert)
     if not loaded or last_alert == week:
         return
@@ -154,6 +158,7 @@ async def job_check_next_week_meal() -> None:
         print("⚠️ 다음 주 식단 확인 또는 알림 발송에 실패했습니다.")
         return
 
+    # 텔레그램 전송이 완료된 뒤에만 해당 주차를 발송 완료로 기록합니다.
     await asyncio.to_thread(save_next_meal_alert, week)
 
 
@@ -168,7 +173,7 @@ async def get_pcu_diet(user_utterance: str, target_input: str = None) -> str:
             
         tables = await fetch_meal_tables(url)
 
-        # 💡 조식 필터링 변수를 제거하고, 중식/석식만 확인합니다.
+        # 챗봇은 발화에 점심·저녁 키워드가 있으면 해당 시간대만 보여줍니다.
         is_lunch = any(k in user_utterance for k in ["중식", "점심", "일품", "분식", "라면"])
         is_dinner = any(k in user_utterance for k in ["석식", "저녁", "야식"])
         filter_mode = is_lunch or is_dinner
@@ -176,7 +181,7 @@ async def get_pcu_diet(user_utterance: str, target_input: str = None) -> str:
         result_text = f"🌟 {target_date.strftime('%m/%d')}({today_name}요일) 배재대 학식 메뉴\n\n"
         has_menu = False
         
-        # 💡 반복문을 1부터 시작하여 0번(조식) 코너를 아예 건너뜁니다!
+        # 챗봇 응답에는 중식과 석식만 포함합니다. 웹 주간 식단은 위의 별도 파서를 사용합니다.
         for idx in range(1, min(5, len(tables))):
             # 필터링 모드일 때 원하지 않는 코너 스킵
             if filter_mode:
@@ -197,7 +202,7 @@ async def get_pcu_diet(user_utterance: str, target_input: str = None) -> str:
                 else: 
                     today_menu = "메뉴 정보가 없습니다."
                     
-                # 4번 분식 코너에 매일 중복되는 고정 "라면" 메뉴는 알람에서 제거하여 길이 단축
+                # 분식 코너에서 라면이 표시된 날은 챗봇 응답의 해당 코너를 생략합니다.
                 if idx == 3 and "라면" in today_menu: 
                     continue 
                     
@@ -245,7 +250,6 @@ async def send_daily_meal_telegram():
         print("ℹ️ [배재대 알리미] 오늘의 학식이 '준비중'이거나 주말이므로 텔레그램 발송을 스킵합니다.")
         return
 
-    # 요청하신 타이틀 '배재대 알리미' 적용
     telegram_msg = f"📢 [배재대 알리미 - 오늘의 학식]\n\n{meal_text}"
     
     try:

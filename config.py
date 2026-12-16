@@ -5,6 +5,7 @@ from pathlib import Path
 
 from dotenv import load_dotenv
 
+# 로컬 .env는 보조 설정입니다. Cloudtype이 주입한 환경변수는 우선권을 유지합니다.
 load_dotenv(
     Path(__file__).with_name(".env"),
     override=False,
@@ -13,8 +14,8 @@ load_dotenv(
 )
 
 # --- 버전 관리 ---
-APP_VERSION = "4.5.4"
-LAST_UPDATED = "2026-11-25"
+APP_VERSION = "4.10.0"
+LAST_UPDATED = "2026-12-16"
 
 # --- Firebase Database 설정 ---
 FIREBASE_DB_URL = os.getenv("FIREBASE_DB_URL", "").strip()
