@@ -11,7 +11,7 @@ import config as config
 from database import load_notice_db, save_notice_db
 from utils import fetch_school_page, log_notice_lookups, normalize_search_text, send_telegram_msg
 
-logger = logging.getLogger("uvicorn.error")
+from server_logging import log_event
 
 
 def notice_link(site_url: str, article_id: int) -> str:
@@ -94,7 +94,7 @@ async def search_notices(keyword: str) -> tuple[list[dict], bool, bool]:
     async def search_board(site: dict) -> list:
         async with asyncio.timeout(3.0):
             entries = await fetch_notices(site["url"], limit=30, keyword=keyword)
-        logger.info("학교 공지 검색 결과 | 게시판 %s | %d건", site["name"], len(entries))
+        log_event("공지 검색", "완료", detail=f"게시판 {site['name']} | {len(entries)}건")
         return entries
 
     sites = config.TARGET_SITES
@@ -187,9 +187,9 @@ async def job_check_new_notices():
             
             # 새 글 알림 발송 (오래된 글부터 쏘기 위해 reversed 적용)
             for notice in reversed(new_regular_notices): 
-                await send_telegram_msg(f"🔔새 공지! [{site['name']}] \n\n제목: {notice['title']}\n링크: {notice['link']}")
+                await send_telegram_msg(f"🔔새 공지! [{site['name']}] \n\n제목: {notice['title']}\n링크: {notice['link']}", operation="새 공지 알림")
             for notice in reversed(new_fixed_notices): 
-                await send_telegram_msg(f"📌새 고정공지! [{site['name']}] \n\n제목: {notice['title']}\n링크: {notice['link']}")
+                await send_telegram_msg(f"📌새 고정공지! [{site['name']}] \n\n제목: {notice['title']}\n링크: {notice['link']}", operation="고정 공지 알림")
                 
             # 💡 [추가] 해시값 변경으로 감지된 수정 알림 발송
             for mod in reversed(modified_notices):
@@ -201,7 +201,7 @@ async def job_check_new_notices():
                     msg += f"\n제목: {mod['new_title']}\n(내용 또는 첨부파일 변경 감지)"
                 msg += f"\n🔗 링크: {mod['link']}"
                 
-                await send_telegram_msg(msg)
+                await send_telegram_msg(msg, operation="공지 수정 알림")
                 
             # 일반 공지의 최대 ID 찾아서 갱신
             regular_ids = [n["id"] for n in notices if not n["is_fixed"]]
@@ -216,7 +216,7 @@ async def job_check_new_notices():
                 db[site_id] = site_state
                 db_updated = True
         except Exception:
-            print(f"[{site['name']}] 공지 처리에 실패했습니다.")
+            log_event("공지 처리", "실패", detail=f"게시판 {site['name']}", level=logging.WARNING)
             
     log_notice_lookups(timings)
     if db_updated: 

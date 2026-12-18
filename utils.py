@@ -10,6 +10,7 @@ from time import perf_counter
 import httpx
 
 import config
+from server_logging import elapsed_ms, log_event
 from typing import Tuple, Optional
 
 def get_kst_now() -> datetime.datetime:
@@ -71,7 +72,6 @@ async def fetch_school_page(
     notice_timings: list[tuple[int, float]] | None = None,
 ) -> httpx.Response:
     url = httpx.URL(url)
-    logger = logging.getLogger("uvicorn.error")
     # 학교 요청 로그에는 경로와 응답 상태만 남겨 쿼리 문자열의 검색어가 노출되지 않게 합니다.
     started = perf_counter()
     try:
@@ -83,23 +83,17 @@ async def fetch_school_page(
     except (httpx.HTTPError, asyncio.CancelledError) as exc:
         status = exc.response.status_code if isinstance(exc, httpx.HTTPStatusError) else "-"
         error = "응답 시간 초과" if isinstance(exc, httpx.TimeoutException) else type(exc).__name__
-        if notice_timings is not None:
-            logger.warning("공지 조회 실패 | 응답 %s | %s", error if status == "-" else status, url.path)
-        else:
-            logger.warning(
-                "%s 실패 | 경로 %s | 응답 %s | 소요 %.0fms | 오류 %s",
-                operation, url.path, status, (perf_counter() - started) * 1000, error,
-            )
+        log_event("공지 조회" if notice_timings is not None else operation, "실패",
+                  response=status, elapsed=elapsed_ms(started),
+                  detail=f"경로 {url.path} | 오류 {error}", level=logging.WARNING)
         raise
 
-    elapsed_ms = (perf_counter() - started) * 1000
+    duration = elapsed_ms(started)
     if notice_timings is not None:
-        notice_timings.append((response.status_code, elapsed_ms))
+        notice_timings.append((response.status_code, duration))
     else:
-        logger.info(
-            "%s 완료 | 경로 %s | 응답 %d | 소요 %.0fms",
-            operation, url.path, response.status_code, elapsed_ms,
-        )
+        log_event(operation, "완료", response=response.status_code, elapsed=duration,
+                  detail=f"경로 {url.path}")
     return response
 
 
@@ -107,17 +101,26 @@ def log_notice_lookups(timings: list[tuple[int, float]]) -> None:
     if timings:
         statuses, elapsed = zip(*timings)
         responses = ", ".join(str(code) for code in sorted(set(statuses)))
-        logging.getLogger("uvicorn.error").info(
-            "공지 조회 완료 | 응답 %s | %.0fms~%.0fms", responses, min(elapsed), max(elapsed),
-        )
+        log_event("공지 조회", "완료", response=responses,
+                  elapsed=f"{min(elapsed):.0f}ms~{max(elapsed):.0f}ms",
+                  detail=f"게시판 {len(timings)}개")
 
 
-async def send_telegram_msg(text: str) -> None:
+async def send_telegram_msg(text: str, *, operation="텔레그램 발송") -> None:
     url = f"https://api.telegram.org/bot{config.NOTIFIER_TELEGRAM_TOKEN}/sendMessage"
     payload = {"chat_id": config.CHAT_ID, "text": text}
-    async with httpx.AsyncClient(timeout=10.0) as client:
-        response = await client.post(url, json=payload)
-        response.raise_for_status()
-        # HTTP 요청이 성공해도 Telegram 응답이 발송을 확인하지 않으면 실패로 처리합니다.
-        if response.json().get("ok") is not True:
-            raise RuntimeError("텔레그램이 알림 발송을 확인하지 않았습니다.")
+    started = perf_counter()
+    status = None
+    try:
+        async with httpx.AsyncClient(timeout=10.0) as client:
+            response = await client.post(url, json=payload)
+            status = response.status_code
+            response.raise_for_status()
+            # HTTP 요청이 성공해도 Telegram 응답이 발송을 확인하지 않으면 실패로 처리합니다.
+            if response.json().get("ok") is not True:
+                raise RuntimeError("텔레그램이 알림 발송을 확인하지 않았습니다.")
+    except Exception as error:
+        log_event(operation, "실패", response=status, elapsed=elapsed_ms(started),
+                  detail=f"오류 {type(error).__name__}", level=logging.WARNING)
+        raise
+    log_event(operation, "완료", response=status, elapsed=elapsed_ms(started), detail="텔레그램")

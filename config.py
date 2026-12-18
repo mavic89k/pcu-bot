@@ -14,8 +14,8 @@ load_dotenv(
 )
 
 # --- 버전 관리 ---
-APP_VERSION = "4.10.0"
-LAST_UPDATED = "2026-12-16"
+APP_VERSION = "4.10.1"
+LAST_UPDATED = "2026-12-19"
 
 # --- Firebase Database 설정 ---
 FIREBASE_DB_URL = os.getenv("FIREBASE_DB_URL", "").strip()

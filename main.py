@@ -4,11 +4,10 @@ import logging
 import os
 import uvicorn
 from contextlib import asynccontextmanager
-from copy import deepcopy
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
-from uvicorn.config import LOGGING_CONFIG
+from server_logging import RequestLogMiddleware, log_event, server_log_config
 
 import config as config
 from utils import normalize_search_text
@@ -23,7 +22,11 @@ from web import router as web_router
 # =============================================================================
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    config.validate_settings()
+    try:
+        config.validate_settings()
+    except RuntimeError as error:
+        log_event("서버 설정", "실패", detail=str(error), level=logging.ERROR)
+        raise
 
     # HTTP 클라이언트 로그에 인증정보가 포함된 요청 URL을 남기지 않습니다.
     logging.getLogger("httpx").setLevel(logging.WARNING)
@@ -51,10 +54,15 @@ async def lifespan(app: FastAPI):
     scheduler.add_job(job_check_next_week_meal, 'cron', hour=10, minute=0, second=0)
 
     scheduler.start()
-    yield
-    scheduler.shutdown()
+    log_event("스케줄 등록", "완료", detail="공지 10분마다 | 학식·다음 주 식단 매일 10시")
+    try:
+        yield
+    finally:
+        scheduler.shutdown()
+        log_event("스케줄 종료", "완료")
 
 app = FastAPI(lifespan=lifespan)
+app.add_middleware(RequestLogMiddleware)
 app.include_router(monitoring_router)
 app.include_router(web_router)
 
@@ -191,10 +199,5 @@ async def chatbot_notice(payload: dict):
     return {"version": "2.0", "template": {"outputs": [{"listCard": {"header": {"title": f"{target_site['name']} 최신글"}, "items": items}}]}}
 
 if __name__ == "__main__":
-    log_config = deepcopy(LOGGING_CONFIG)
-    log_config["formatters"]["access"]["fmt"] = (
-        '%(levelprefix)s 요청 "%(request_line)s" | 응답 %(status_code)s | 접속 %(client_addr)s'
-    )
-    uvicorn.run(
-        "main:app", host="0.0.0.0", port=int(os.environ.get("PORT", 5000)), log_config=log_config,
-    )
+    uvicorn.run(app, host="0.0.0.0", port=int(os.environ.get("PORT", 5000)),
+                log_config=server_log_config(), access_log=False)

@@ -1,5 +1,7 @@
 # bot_meal.py
 
+import logging
+from server_logging import log_event
 import asyncio
 import datetime
 import re
@@ -139,6 +141,7 @@ async def job_check_next_week_meal() -> None:
     # Firebase에는 발송한 주의 월요일을 저장합니다. 조회 실패 시 중복 발송을 피하기 위해 건너뜁니다.
     loaded, last_alert = await asyncio.to_thread(load_next_meal_alert)
     if not loaded or last_alert == week:
+        log_event("다음 주 식단 알림", "건너뜀", detail="DB 조회 실패" if not loaded else "이미 발송")
         return
 
     try:
@@ -148,14 +151,16 @@ async def job_check_next_week_meal() -> None:
             (corner != MEAL_CORNERS[3] or "라면" not in menu)
             for entries in menus.values() for corner, menu in entries
         ):
+            log_event("다음 주 식단 알림", "건너뜀", detail="식단 미등록")
             return
         friday = monday + datetime.timedelta(days=4)
         await send_telegram_msg(
             f"🍽️ 다음 주 배재대 학식이 등록됐어요!\n"
-            f"{monday:%m/%d}~{friday:%m/%d} 식단 확인\n{meal_week_url(1)}"
+            f"{monday:%m/%d}~{friday:%m/%d} 식단 확인\n{meal_week_url(1)}",
+            operation="다음 주 식단 알림",
         )
     except Exception:
-        print("⚠️ 다음 주 식단 확인 또는 알림 발송에 실패했습니다.")
+        log_event("다음 주 식단 처리", "실패", level=logging.WARNING)
         return
 
     # 텔레그램 전송이 완료된 뒤에만 해당 주차를 발송 완료로 기록합니다.
@@ -247,13 +252,13 @@ async def send_daily_meal_telegram():
     
     # 식단이 준비 중이거나 주말이면 전송을 스킵합니다.
     if not is_meal_available(meal_text):
-        print("ℹ️ [배재대 알리미] 오늘의 학식이 '준비중'이거나 주말이므로 텔레그램 발송을 스킵합니다.")
+        log_event("오늘 학식 알림", "건너뜀", detail="식단 미등록 또는 주말")
         return
 
     telegram_msg = f"📢 [배재대 알리미 - 오늘의 학식]\n\n{meal_text}"
     
     try:
-        await send_telegram_msg(telegram_msg)
-        print("✅ [배재대 알리미] 텔레그램 학식 알림 발송 완료!")
+        await send_telegram_msg(telegram_msg, operation="오늘 학식 알림")
     except Exception:
-        print("❌ [배재대 알리미] 텔레그램 학식 알림 발송 실패")
+        # 공통 Telegram 발송 함수에서 실패 사유와 응답을 기록합니다.
+        return
