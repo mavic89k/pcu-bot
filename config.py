@@ -14,7 +14,7 @@ load_dotenv(
 )
 
 # --- 버전 관리 ---
-APP_VERSION = "4.10.1"
+APP_VERSION = "4.10.2"
 LAST_UPDATED = "2026-12-19"
 
 # --- Firebase Database 설정 ---

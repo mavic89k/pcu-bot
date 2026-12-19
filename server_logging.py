@@ -41,7 +41,9 @@ class RuntimeFormatter(logging.Formatter):
         return super().format(record).replace("\r\n", " | ").replace("\n", " | ").replace("\r", " | ")
 
     def formatMessage(self, record):
-        if " | 응답 " in record.message and " | 소요 " in record.message:
+        if record.message.startswith("모니터링봇 체크 | ") or (
+            " | 응답 " in record.message and " | 소요 " in record.message
+        ):
             return super().formatMessage(record)
 
         operation = "서버 실행"
@@ -109,5 +111,12 @@ class RequestLogMiddleware:
                 detail += f" | {state['log_detail']}"
             result = state.get("log_result", "실패" if status >= 500 else "거절" if status >= 400 else "완료")
             level = logging.ERROR if status >= 500 else logging.WARNING if status >= 400 else logging.INFO
-            log_event(state.get("log_operation", "HTTP 요청"), result, response=status,
-                      elapsed=elapsed_ms(started), detail=detail, level=level)
+            if route == "/monitoring/health" and scope["method"] in ("GET", "HEAD"):
+                # 주기적인 헬스체크는 결과와 서버 처리 시간만 표시합니다.
+                logging.getLogger("uvicorn.error").log(
+                    level, "모니터링봇 체크 | %s | %.0fms",
+                    "완료" if status < 400 else "실패", elapsed_ms(started),
+                )
+            else:
+                log_event(state.get("log_operation", "HTTP 요청"), result, response=status,
+                          elapsed=elapsed_ms(started), detail=detail, level=level)

@@ -113,6 +113,13 @@ Cloudtype 서비스 터미널에서 확인하려는 범위를 선택합니다.
 
 공통 로그 예시입니다. 시각은 Cloudtype에서 자동으로 앞에 표시하고 수치는 실제 요청에 따라 달라집니다.
 
+`GET /monitoring/health`와 `HEAD /monitoring/health`는 짧게 표시합니다.
+
+```text
+INFO | 모니터링봇 체크 | 완료 | 2ms
+ERROR | 모니터링봇 체크 | 실패 | 150ms
+```
+
 
 | 작업 | 예시 |
 | --- | --- |
