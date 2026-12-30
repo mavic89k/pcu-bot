@@ -21,7 +21,28 @@ jobs:
         run: docker build --pull --platform linux/amd64 --label "org.opencontainers.image.source=https://github.com/$GITHUB_REPOSITORY" --label "org.opencontainers.image.revision=$GITHUB_SHA" --tag local/app:check .
       - name: Verify in an isolated container
         run: |
-          docker run --rm --network none local/app:check python -m compileall -q .
+          docker run --rm --network none -i local/app:check python - <<'PY'
+          from unittest.mock import patch
+
+          from fastapi.testclient import TestClient
+
+          import main
+
+          with (
+              patch.object(main.config, "validate_settings"),
+              patch.object(main, "AsyncIOScheduler") as scheduler_factory,
+          ):
+              scheduler = scheduler_factory.return_value
+              with TestClient(main.app) as client:
+                  assert client.get("/").json()["status"] == "OK"
+                  scheduler.start.assert_called_once()
+                  assert [registration.args[0].__name__ for registration in scheduler.add_job.call_args_list] == [
+                      "job_check_new_notices",
+                      "send_daily_meal_telegram",
+                      "job_check_next_week_meal",
+                  ]
+              scheduler.shutdown.assert_called_once()
+          PY
       - name: Save verified image
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         run: docker save local/app:check | gzip -1 > release-image.tar.gz
